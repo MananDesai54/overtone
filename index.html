@@ -1,0 +1,837 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>OVERTONE // signal-reactive stage</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='0.9em' font-size='90'>◬</text></svg>">
+<style>
+  :root {
+    --ink: #d8f4ff;
+    --ink-dim: #4e7d92;
+    --cyan: #4be3ff;
+    --magenta: #ff4bd8;
+    --stage: #020408;
+    --panel: rgba(4, 14, 22, 0.78);
+    --edge: rgba(75, 227, 255, 0.28);
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { height: 100%; overflow: hidden; background: var(--stage); }
+  body {
+    font-family: ui-monospace, "Cascadia Code", "JetBrains Mono", "Fira Code", Menlo, monospace;
+    color: var(--ink);
+    user-select: none; -webkit-user-select: none;
+  }
+  #stage { position: fixed; inset: 0; display: block; }
+
+  /* corner frame brackets — HUD chrome */
+  .frame { position: fixed; width: 26px; height: 26px; pointer-events: none; z-index: 15;
+           border: 1px solid var(--edge); transition: opacity 0.5s; }
+  #fTL { top: 14px; left: 14px; border-right: 0; border-bottom: 0; }
+  #fTR { top: 14px; right: 14px; border-left: 0; border-bottom: 0; }
+  #fBL { bottom: 14px; left: 14px; border-right: 0; border-top: 0; }
+  #fBR { bottom: 14px; right: 14px; border-left: 0; border-top: 0; }
+  body.ui-hidden .frame { opacity: 0; }
+
+  #wordmark {
+    position: fixed; top: 24px; left: 34px;
+    font-size: 11px; letter-spacing: 0.38em;
+    color: var(--ink-dim); transition: opacity 0.5s; pointer-events: none;
+  }
+  #wordmark b { color: var(--cyan); font-weight: 600; }
+
+  #hud {
+    position: fixed; top: 24px; right: 34px;
+    display: flex; align-items: center; gap: 12px;
+    font-size: 11px; letter-spacing: 0.22em;
+    color: var(--ink-dim); transition: opacity 0.5s;
+  }
+  #micDot { width: 7px; height: 7px; background: #33424e;
+            transform: rotate(45deg); transition: all 0.3s; }
+  #micDot.live { background: #52ff9a; box-shadow: 0 0 10px #52ff9a; }
+  #micDot.demo { background: #ffb35e; box-shadow: 0 0 10px #ffb35e; }
+
+  #noteDisplay {
+    position: fixed; right: 48px; bottom: 100px;
+    text-align: right; pointer-events: none;
+    transition: opacity 0.4s ease; opacity: 0;
+  }
+  #noteName {
+    font-size: clamp(64px, 12vw, 160px);
+    font-weight: 200; line-height: 0.9; letter-spacing: -0.03em;
+    text-shadow: 0 0 40px currentColor;
+  }
+  #noteName sup { font-size: 0.3em; font-weight: 300; vertical-align: 1em; letter-spacing: 0; }
+  #noteMeta {
+    font-size: 11px; letter-spacing: 0.34em; color: var(--ink-dim); margin-top: 12px;
+  }
+
+  #overlay {
+    position: fixed; inset: 0; z-index: 30;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 30px;
+    background:
+      repeating-linear-gradient(0deg, transparent 0 2px, rgba(75,227,255,0.012) 2px 4px),
+      radial-gradient(ellipse at 50% 45%, #06131d 0%, #020408 74%);
+    transition: opacity 0.7s ease;
+  }
+  #overlay.hidden { opacity: 0; pointer-events: none; }
+  #overlay h1 {
+    font-weight: 200; font-size: clamp(40px, 6.4vw, 76px);
+    letter-spacing: 0.34em; text-indent: 0.34em;
+    color: var(--ink);
+    text-shadow: 0 0 34px rgba(75,227,255,0.45);
+  }
+  #overlay h1 span { color: var(--cyan); }
+  #overlay .sub {
+    font-size: 11px; letter-spacing: 0.5em; text-indent: 0.5em; color: var(--ink-dim);
+    margin-top: -18px;
+  }
+  #overlay p {
+    max-width: 52ch; text-align: center; line-height: 1.9;
+    color: var(--ink-dim); font-size: 13px; letter-spacing: 0.06em;
+  }
+  #overlay p em { color: var(--ink); font-style: normal; }
+  .btnRow { display: flex; gap: 16px; }
+  button.big {
+    font: inherit; font-size: 12px; letter-spacing: 0.3em; text-indent: 0.3em;
+    padding: 16px 34px; cursor: pointer;
+    border: 1px solid var(--edge);
+    background: rgba(75,227,255,0.05); color: var(--ink);
+    clip-path: polygon(12px 0, 100% 0, 100% calc(100% - 12px), calc(100% - 12px) 100%, 0 100%, 0 12px);
+    transition: background 0.2s, box-shadow 0.2s;
+  }
+  button.big:hover { background: rgba(75,227,255,0.16); box-shadow: 0 0 24px rgba(75,227,255,0.25); }
+  button.big.primary { border-color: var(--cyan); background: rgba(75,227,255,0.12); color: #eafcff; }
+  #overlay .hint { font-size: 10px; letter-spacing: 0.22em; color: #2e4552; }
+
+  #controls {
+    position: fixed; left: 50%; bottom: 26px; transform: translateX(-50%);
+    z-index: 20;
+    display: flex; align-items: center; gap: 20px;
+    padding: 13px 24px;
+    background: var(--panel);
+    border: 1px solid var(--edge);
+    clip-path: polygon(16px 0, 100% 0, 100% calc(100% - 16px), calc(100% - 16px) 100%, 0 100%, 0 16px);
+    backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+    transition: opacity 0.5s ease, transform 0.5s ease;
+  }
+  body.ui-hidden #controls, body.ui-hidden #wordmark, body.ui-hidden #hud {
+    opacity: 0; pointer-events: none;
+  }
+  body.ui-hidden #controls { transform: translateX(-50%) translateY(12px); }
+
+  .ctl { display: flex; align-items: center; gap: 10px; }
+  .ctl label { font-size: 9px; letter-spacing: 0.26em; color: var(--ink-dim); white-space: nowrap; }
+  input[type="range"] {
+    -webkit-appearance: none; appearance: none;
+    width: 84px; height: 2px;
+    background: rgba(75,227,255,0.25); outline: none; cursor: pointer;
+  }
+  input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none; appearance: none;
+    width: 10px; height: 10px; background: var(--cyan);
+    transform: rotate(45deg);
+    box-shadow: 0 0 8px rgba(75,227,255,0.8);
+  }
+  input[type="range"]::-moz-range-thumb {
+    width: 10px; height: 10px; border-radius: 0; border: none;
+    background: var(--cyan); transform: rotate(45deg);
+    box-shadow: 0 0 8px rgba(75,227,255,0.8);
+  }
+
+  .themes { display: flex; gap: 6px; }
+  .themeDot {
+    height: 26px; padding: 0 13px; cursor: pointer;
+    border: 1px solid rgba(75,227,255,0.18);
+    display: grid; place-items: center;
+    font: inherit; font-size: 9px; letter-spacing: 0.24em; text-indent: 0.24em;
+    color: var(--ink-dim); background: transparent;
+    transition: all 0.2s;
+  }
+  .themeDot.active {
+    color: #021016; background: var(--cyan);
+    box-shadow: 0 0 16px rgba(75,227,255,0.6);
+  }
+  .divider { width: 1px; height: 20px; background: var(--edge); }
+
+  button.icon {
+    font: inherit; font-size: 13px; cursor: pointer;
+    background: none; border: none; color: var(--ink-dim);
+    padding: 4px 6px; transition: color 0.2s, text-shadow 0.2s;
+  }
+  button.icon:hover { color: var(--ink); }
+  button.icon.on { color: var(--cyan); text-shadow: 0 0 10px rgba(75,227,255,0.8); }
+
+  :focus-visible { outline: 1px solid var(--cyan); outline-offset: 3px; }
+
+  @media (max-width: 760px) {
+    .ctl.wide { display: none; }
+    #noteDisplay { right: 22px; bottom: 110px; }
+  }
+</style>
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/",
+    "pitchy": "https://cdn.jsdelivr.net/npm/pitchy@4.1.0/+esm"
+  }
+}
+</script>
+</head>
+<body>
+<canvas id="stage" aria-hidden="true"></canvas>
+
+<div class="frame" id="fTL"></div><div class="frame" id="fTR"></div>
+<div class="frame" id="fBL"></div><div class="frame" id="fBR"></div>
+
+<div id="wordmark"><b>OVERTONE</b>&nbsp;// SIGNAL-REACTIVE STAGE</div>
+
+<div id="hud">
+  <span id="hudTheme">SCN:GRID</span>
+  <span id="micDot"></span>
+  <span id="micLabel">SIG:OFF</span>
+</div>
+
+<div id="noteDisplay">
+  <div id="noteName">&nbsp;</div>
+  <div id="noteMeta">&nbsp;</div>
+</div>
+
+<div id="overlay">
+  <h1>OVER<span>TONE</span></h1>
+  <div class="sub">SIGNAL-REACTIVE STAGE</div>
+  <p>Feed it your piano or guitar through the microphone.
+     <em>Pitch → color</em>, mapped on the circle of fifths.
+     <em>Dynamics → motion.</em> Silence → stillness.
+     Nothing is pre-rendered: the stage answers only to what you play.</p>
+  <div class="btnRow">
+    <button class="big primary" id="btnStart">▸ Initialize mic</button>
+    <button class="big" id="btnDemo">Run preview</button>
+  </div>
+  <p class="hint">[1–3] SCENE &nbsp;·&nbsp; [H] HIDE UI &nbsp;·&nbsp; [F] FULLSCREEN &nbsp;·&nbsp; [N] NOTE READOUT</p>
+</div>
+
+<div id="controls">
+  <div class="themes" role="group" aria-label="Scene">
+    <button class="themeDot active" data-theme="0" title="Grid (1)">GRID</button>
+    <button class="themeDot" data-theme="1" title="Tunnel (2)">TUNNEL</button>
+    <button class="themeDot" data-theme="2" title="Scope (3)">SCOPE</button>
+  </div>
+  <div class="divider"></div>
+  <div class="ctl wide">
+    <label for="sens">SENS</label>
+    <input type="range" id="sens" min="0" max="100" value="50">
+  </div>
+  <div class="ctl wide">
+    <label for="fxvol">SFX</label>
+    <input type="range" id="fxvol" min="0" max="100" value="30">
+  </div>
+  <div class="divider"></div>
+  <button class="icon on" id="btnNote" title="Note readout (N)">♪</button>
+  <button class="icon" id="btnFull" title="Fullscreen (F)">⛶</button>
+  <button class="icon" id="btnHide" title="Hide interface (H)">◐</button>
+</div>
+
+<script type="module">
+import * as THREE from "three";
+import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
+import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
+import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
+import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
+import { PitchDetector } from "pitchy";
+
+/* =========================================================
+   OVERTONE v3 — mic → pitch (McLeod) + spectrum → GLSL.
+   Three shader scenes: GRID / TUNNEL / SCOPE.
+   Continuous coupling: level & spectrum feed every frame,
+   note onsets fire shockwaves. Silence = stillness.
+   ========================================================= */
+
+const NOTE_NAMES = ["C","C♯","D","E♭","E","F","F♯","G","A♭","A","B♭","B"];
+const clamp = (v,a,b) => Math.min(b, Math.max(a, v));
+const lerp = (a,b,t) => a + (b-a)*t;
+const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+const pitchHue = m => (((m % 12 + 12) % 12) * 7 % 12) / 12;   // circle of fifths, 0..1
+const freqToMidi = f => 69 + 12 * Math.log2(f / 440);
+const midiToFreq = m => 440 * Math.pow(2, (m - 69) / 12);
+const midiToName = m => ({ name: NOTE_NAMES[(m % 12 + 12) % 12], octave: Math.floor(m / 12) - 1 });
+const midiSpread = m => clamp((m - 40) / 48, 0, 1);           // E2..E6 → 0..1
+
+const state = {
+  mode: "off", theme: 0, showNote: true,
+  sensitivity: 0.5,
+  level: 0, pulse: 0,
+  curMidi: null, curHue: 0.55,
+  lastMidi: null, lastOnsetAt: -10,
+  time: 0,
+};
+
+// ---------- audio ----------
+const SPEC_BINS = 64;
+const Audio = {
+  ctx: null, micStream: null,
+  pitchAn: null, pitchBuf: null, detector: null,
+  specAn: null, specRaw: null, specTime: null,
+  spec: new Float32Array(SPEC_BINS),
+  fxGain: null, voiceBus: null,
+
+  async init() {
+    if (this.ctx) { await this.ctx.resume(); return; }
+    this.ctx = new (window.AudioContext || window.webkitAudioContext)();
+
+    this.pitchAn = this.ctx.createAnalyser();
+    this.pitchAn.fftSize = 2048;
+    this.pitchBuf = new Float32Array(this.pitchAn.fftSize);
+    this.detector = PitchDetector.forFloat32Array(this.pitchAn.fftSize);
+
+    this.specAn = this.ctx.createAnalyser();
+    this.specAn.fftSize = 2048;
+    this.specAn.smoothingTimeConstant = 0.82;
+    this.specRaw = new Uint8Array(this.specAn.frequencyBinCount);
+    this.specTime = new Float32Array(this.specAn.fftSize);
+
+    // shimmer chain — also feeds the spectrum analyser so previews animate
+    this.fxGain = this.ctx.createGain();
+    this.fxGain.gain.value = fxSlider.value / 100 * 0.5;
+    const convolver = this.ctx.createConvolver();
+    convolver.buffer = this.makeImpulse(3.0, 2.4);
+    const dry = this.ctx.createGain(); dry.gain.value = 0.45;
+    const wet = this.ctx.createGain(); wet.gain.value = 1.0;
+    this.voiceBus = this.ctx.createGain();
+    this.voiceBus.connect(dry); dry.connect(this.fxGain);
+    this.voiceBus.connect(convolver); convolver.connect(wet); wet.connect(this.fxGain);
+    this.fxGain.connect(this.ctx.destination);
+    this.voiceBus.connect(this.specAn);
+  },
+
+  makeImpulse(seconds, decay) {
+    const rate = this.ctx.sampleRate, len = rate * seconds;
+    const ir = this.ctx.createBuffer(2, len, rate);
+    for (let ch = 0; ch < 2; ch++) {
+      const d = ir.getChannelData(ch);
+      for (let i = 0; i < len; i++)
+        d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, decay);
+    }
+    return ir;
+  },
+
+  async startMic() {
+    await this.init();
+    this.micStream = await navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false }
+    });
+    const src = this.ctx.createMediaStreamSource(this.micStream);
+    src.connect(this.pitchAn);   // pitch hears the mic only — never the shimmer
+    src.connect(this.specAn);
+  },
+
+  stopMic() {
+    if (this.micStream) { this.micStream.getTracks().forEach(t => t.stop()); this.micStream = null; }
+  },
+
+  // per-frame pitch from mic; returns {freq, clarity, rms} or null
+  listen() {
+    this.pitchAn.getFloatTimeDomainData(this.pitchBuf);
+    let rms = 0;
+    for (let i = 0; i < this.pitchBuf.length; i++) rms += this.pitchBuf[i] ** 2;
+    rms = Math.sqrt(rms / this.pitchBuf.length);
+    const target = clamp(rms * lerp(8, 26, state.sensitivity), 0, 1);
+    state.level = lerp(state.level, target, target > state.level ? 0.4 : 0.05);
+
+    const gate = lerp(0.015, 0.0025, state.sensitivity);
+    if (rms < gate) return null;
+    const [freq, clarity] = this.detector.findPitch(this.pitchBuf, this.ctx.sampleRate);
+    if (clarity < 0.93 || freq < 50 || freq > 1600) return null;
+    return { freq, clarity, rms };
+  },
+
+  // demo-mode loudness from shimmer output
+  demoLevel() {
+    this.specAn.getFloatTimeDomainData(this.specTime);
+    let rms = 0;
+    for (let i = 0; i < this.specTime.length; i++) rms += this.specTime[i] ** 2;
+    rms = Math.sqrt(rms / this.specTime.length);
+    const target = clamp(rms * 20, 0, 1);
+    state.level = lerp(state.level, target, target > state.level ? 0.4 : 0.05);
+  },
+
+  // 64 log-spaced bins, 55 Hz → ~7 kHz, slow release
+  updateSpectrum() {
+    this.specAn.getByteFrequencyData(this.specRaw);
+    const nyq = this.ctx.sampleRate / 2, n = this.specRaw.length;
+    for (let k = 0; k < SPEC_BINS; k++) {
+      const f0 = 55 * Math.pow(2, k * 7 / SPEC_BINS);
+      const f1 = 55 * Math.pow(2, (k + 1) * 7 / SPEC_BINS);
+      let i0 = Math.floor(f0 / nyq * n), i1 = Math.max(i0 + 1, Math.ceil(f1 / nyq * n));
+      let v = 0;
+      for (let i = i0; i < Math.min(i1, n); i++) v = Math.max(v, this.specRaw[i]);
+      v = Math.pow(v / 255, 1.4);
+      this.spec[k] = Math.max(v, this.spec[k] * 0.90);
+    }
+  },
+
+  // soft synthetic bell echoing the played note
+  shimmer(midi, energy) {
+    if (!this.ctx || this.fxGain.gain.value <= 0.001) return;
+    const t = this.ctx.currentTime, f = midiToFreq(midi);
+    const vel = clamp(0.25 + energy * 0.9, 0.2, 1);
+    for (const p of [
+      { ratio: 1,    type: "sine",     g: 0.50, dec: 2.6 },
+      { ratio: 2,    type: "sine",     g: 0.15, dec: 1.8 },
+      { ratio: 3.01, type: "triangle", g: 0.05, dec: 1.1 },
+    ]) {
+      const osc = this.ctx.createOscillator(), g = this.ctx.createGain();
+      osc.type = p.type; osc.frequency.value = f * p.ratio;
+      g.gain.setValueAtTime(0, t);
+      g.gain.linearRampToValueAtTime(p.g * vel, t + 0.012);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + p.dec);
+      osc.connect(g); g.connect(this.voiceBus);
+      osc.start(t); osc.stop(t + p.dec + 0.1);
+    }
+  },
+};
+
+// ---------- note tracking ----------
+const Tracker = {
+  hist: [], lastRms: 0,
+  feed(p, now, fire) {
+    if (!p) { this.hist.length = 0; this.lastRms *= 0.92; state.curMidi = null; return; }
+    const midiF = freqToMidi(p.freq);
+    this.hist.push(midiF);
+    if (this.hist.length > 4) this.hist.shift();
+    if (this.hist.length < 3) return;
+
+    const s = [...this.hist].sort((a,b) => a-b);
+    const med = s[Math.floor(s.length / 2)];
+    if (s[s.length-1] - s[0] > 0.6) return;
+
+    const midi = Math.round(med);
+    state.curMidi = midi;
+    state.curHue = pitchHue(midi);
+
+    const attack = p.rms > this.lastRms * 1.8 && now - state.lastOnsetAt > 0.12;
+    const isNew = midi !== state.lastMidi && now - state.lastOnsetAt > 0.06;
+    this.lastRms = Math.max(p.rms, this.lastRms * 0.95);
+
+    if (isNew || attack) {
+      state.lastMidi = midi;
+      state.lastOnsetAt = now;
+      fire({ midi, freq: p.freq, energy: clamp(p.rms * 12, 0.15, 1) });
+    }
+  },
+};
+
+// ---------- demo sequencer ----------
+const Demo = {
+  active: false, timer: null, i: 0,
+  seq: [57,60,64,69, 53,57,60,65, 48,52,55,60, 55,59,62,67],
+  start() {
+    this.active = true; this.i = 0;
+    const step = () => {
+      if (!this.active) return;
+      const midi = this.seq[this.i % this.seq.length] + (Math.random() < 0.15 ? 12 : 0);
+      const energy = 0.5 + Math.random() * 0.5;
+      onOnset({ midi, freq: midiToFreq(midi), energy });
+      state.curMidi = midi; state.curHue = pitchHue(midi);
+      Audio.shimmer(midi, energy * 0.9);
+      this.i++;
+      this.timer = setTimeout(step, this.i % 8 === 0 ? 640 : 250 + Math.random() * 130);
+    };
+    step();
+  },
+  stop() { this.active = false; clearTimeout(this.timer); state.curMidi = null; },
+};
+
+// =========================================================
+//  GL stage — one fullscreen shader, three scenes, bloom
+// =========================================================
+const renderer = new THREE.WebGLRenderer({
+  canvas: document.getElementById("stage"),
+  antialias: false, alpha: false, powerPreference: "high-performance",
+});
+renderer.setPixelRatio(Math.min(devicePixelRatio, 1.75));
+const scene = new THREE.Scene();
+const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+
+const composer = new EffectComposer(renderer);
+composer.addPass(new RenderPass(scene, camera));
+const bloom = new UnrealBloomPass(new THREE.Vector2(1,1), 0.75, 0.35, 0.25);
+composer.addPass(bloom);
+composer.addPass(new OutputPass());
+
+// spectrum → texture
+const specData = new Uint8Array(SPEC_BINS);
+const specTex = new THREE.DataTexture(specData, SPEC_BINS, 1, THREE.RedFormat, THREE.UnsignedByteType);
+specTex.magFilter = THREE.LinearFilter;
+specTex.minFilter = THREE.LinearFilter;
+specTex.needsUpdate = true;
+
+// onset shockwaves: (pos01, age, hue, energy) ×10
+const NRIP = 10;
+const ripples = Array.from({ length: NRIP }, () => ({ x: 0, t0: -100, hue: 0, e: 0 }));
+let ripCursor = 0;
+const ripUniform = Array.from({ length: NRIP }, () => new THREE.Vector4(0, 999, 0, 0));
+
+const uniforms = {
+  uTime:  { value: 0 },
+  uLevel: { value: 0 },
+  uPulse: { value: 0 },
+  uHue:   { value: 0.55 },
+  uHasSig:{ value: 0 },       // 1 while a note is sounding
+  uRes:   { value: new THREE.Vector2(1, 1) },
+  uMode:  { value: 0 },
+  uSpec:  { value: specTex },
+  uRip:   { value: ripUniform },
+};
+
+const mat = new THREE.ShaderMaterial({
+  uniforms,
+  vertexShader: `void main(){ gl_Position = vec4(position.xy, 0.0, 1.0); }`,
+  fragmentShader: `
+    precision highp float;
+    uniform float uTime, uLevel, uPulse, uHue, uHasSig;
+    uniform vec2 uRes;
+    uniform int uMode;
+    uniform sampler2D uSpec;
+    uniform vec4 uRip[${NRIP}];    // x: pos01, y: age s, z: hue, w: energy
+
+    #define TAU 6.2831853
+
+    vec3 neon(float h){
+      // neon palette: high-sat hue with a cold floor so lines feel electric
+      vec3 rgb = clamp(abs(mod(h*6.0+vec3(0.0,4.0,2.0),6.0)-3.0)-1.0, 0.0, 1.0);
+      vec3 c = 0.55 + 0.45*(rgb-0.5)*2.0;
+      return mix(vec3(0.1,0.35,0.5), c, 0.85);
+    }
+    float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1,311.7)))*43758.5453); }
+    float spec(float x){ return texture2D(uSpec, vec2(clamp(x,0.02,0.98), 0.5)).r; }
+
+    // ---------------- GRID ----------------
+    vec3 sceneGrid(vec2 ndc){
+      vec3 col = vec3(0.0);
+      float horizon = 0.10;
+      float yy = ndc.y - horizon;
+      vec3 gridCol = neon(uHue);
+
+      if (yy < -0.001) {
+        float t = 1.0 / -yy;                       // perspective depth
+        float scroll = uTime * (1.2 + uLevel * 6.0);
+        vec2 p = vec2(ndc.x * t * 1.2, t + scroll);
+        vec2 g = abs(fract(p) - 0.5);
+        float lw = 0.035 + uLevel * 0.01;
+        float line = smoothstep(lw, 0.0, min(g.x, g.y));
+        float fade = exp(-t * 0.10) * smoothstep(0.0, -0.06, yy);
+        col += gridCol * line * fade * (0.22 + uLevel * 0.4);
+        // floor sheen
+        col += gridCol * fade * 0.012 * (0.4 + uLevel);
+
+        // note shockwaves expanding across the floor
+        for (int i = 0; i < ${NRIP}; i++) {
+          vec4 R = uRip[i];
+          if (R.y > 4.0) continue;
+          vec2 c0 = vec2(mix(-10.0, 10.0, R.x), 5.0);
+          float d = distance(vec2(ndc.x * t * 1.2, t), c0);
+          float ring = exp(-abs(d - R.y * 10.0) * 1.6) * exp(-R.y * 1.4) * R.w;
+          col += neon(R.z) * ring * fade * 0.9;
+        }
+      }
+
+      // spectrum ridge — your sound as a mountain range on the horizon
+      float sx = abs(ndc.x) * 0.9;
+      float h = spec(sx) * 0.22 + 0.005;
+      float edge = exp(-abs(yy - h) * 90.0);
+      if (yy > 0.0 && yy < h) col *= 0.06;                     // silhouette
+      col += neon(uHue) * edge * (0.35 + uLevel * 0.7);
+
+      // horizon line
+      col += neon(uHue) * exp(-abs(yy) * 130.0) * (0.45 + uPulse * 0.5);
+
+      // sun disc — full on top, scanline gaps widening toward the horizon
+      vec2 sp = vec2(ndc.x, yy - 0.20 - uLevel * 0.05);
+      float sd = length(sp * vec2(1.0, 1.18));
+      float sun = smoothstep(0.008, -0.008, sd - 0.15);
+      float band = sin(sp.y * 110.0);
+      float gaps = mix(smoothstep(-0.2, 0.6, band + 1.2 + sp.y * 14.0), 1.0, step(0.0, sp.y));
+      vec3 sunCol = mix(neon(uHue), neon(uHue + 0.09), clamp(sp.y * 4.0 + 0.5, 0.0, 1.0));
+      col += sunCol * sun * gaps * (0.30 + uLevel * 0.6 + uPulse * 0.25);
+      col += sunCol * exp(-sd * 6.0) * 0.08 * (0.5 + uLevel);
+
+      // starfield
+      vec2 st = vec2(ndc.x, ndc.y) * 60.0;
+      vec2 sf = fract(st) - 0.5;
+      float star = step(0.996, hash(floor(st))) * smoothstep(0.3, 0.0, length(sf));
+      col += vec3(star) * 0.30 * step(0.02, yy);
+      return col;
+    }
+
+    // ---------------- TUNNEL ----------------
+    vec3 sceneTunnel(vec2 ndc){
+      vec3 col = vec3(0.0);
+      float r = length(ndc) + 1e-4;
+      float a = atan(ndc.y, ndc.x);
+      float a01 = a / TAU + 0.5;
+      float speed = 0.6 + uLevel * 5.0 + uPulse * 2.0;
+      float z = 1.0 / r + uTime * speed;
+
+      float centerMask = smoothstep(0.03, 0.25, r);
+      float depthFade = smoothstep(0.0, 0.5, r);
+
+      // rings
+      float ring = pow(1.0 - min(abs(fract(z * 0.5) - 0.5) * 2.0, 1.0), 24.0);
+      vec3 base = neon(uHue + fract(z * 0.02));
+      col += base * ring * centerMask * (0.20 + uLevel * 0.40);
+
+      // spokes twisted by the spectrum at their angle
+      float h = spec(abs(a01 * 2.0 - 1.0));
+      float spoke = pow(abs(sin(a * 9.0 + z * 0.10)), 90.0);
+      col += neon(uHue + 0.05) * spoke * centerMask * depthFade * (0.08 + h * 0.45);
+
+      // spectrum bulge — the tunnel wall breathes with your sound
+      float wall = exp(-abs(r - 0.34 - h * 0.22) * 42.0) * h;
+      col += neon(uHue) * wall * 0.5;
+
+      // note shockwave rings flying outward
+      for (int i = 0; i < ${NRIP}; i++) {
+        vec4 R = uRip[i];
+        if (R.y > 3.0) continue;
+        float rr = 0.06 + R.y * 0.9;
+        float ringN = exp(-abs(r - rr) * 34.0) * exp(-R.y * 1.8) * R.w;
+        col += neon(R.z) * ringN * 2.2;
+      }
+
+      // core glow while a note sustains
+      col += neon(uHue) * exp(-r * 9.0) * uLevel * uHasSig * 0.8;
+      return col * 0.8;
+    }
+
+    // ---------------- SCOPE ----------------
+    vec3 sceneScope(vec2 ndc){
+      vec3 col = vec3(0.0);
+      float r = length(ndc);
+      float a = atan(ndc.y, ndc.x);
+      float a01 = fract(a / TAU + 0.25);   // start at 12 o'clock
+
+      // circular equalizer — 64 radial bars
+      float bins = 64.0;
+      float bin = (floor(a01 * bins) + 0.5) / bins;
+      float h = spec(bin);
+      float rIn = 0.30;
+      float bar = smoothstep(rIn - 0.004, rIn, r) * smoothstep(0.012, 0.0, r - (rIn + 0.03 + h * 0.30));
+      float gap = smoothstep(0.50, 0.34, abs(fract(a01 * bins) - 0.5));
+      col += neon(uHue) * bar * gap * (0.12 + h * 0.55);
+
+      // base ring
+      col += neon(uHue) * exp(-abs(r - rIn) * 220.0) * 0.5;
+
+      // rotating dashed HUD arcs
+      float arc1 = step(0.55, fract(a01 * 3.0 + uTime * 0.05)) * exp(-abs(r - 0.255) * 300.0);
+      float arc2 = step(0.30, fract(a01 * 8.0 - uTime * 0.11)) * exp(-abs(r - 0.225) * 320.0);
+      col += neon(uHue + 0.5) * (arc1 * 0.45 + arc2 * 0.3);
+
+      // inner waveform shimmer — spectrum folded into the core
+      float wob = spec(abs(fract(a01 * 2.0) * 2.0 - 1.0));
+      col += neon(uHue) * exp(-abs(r - 0.10 - wob * 0.07) * 90.0) * (0.08 + uLevel * 0.35);
+
+      // center pulse
+      col += vec3(0.7, 0.95, 1.0) * exp(-r * 30.0) * (0.12 + uPulse * 0.6);
+
+      // crosshair ticks
+      float tick = (exp(-abs(ndc.x) * 500.0) + exp(-abs(ndc.y) * 500.0))
+                 * smoothstep(0.46, 0.43, r) * step(0.40, r);
+      col += vec3(0.4, 0.8, 0.95) * tick * 0.7;
+
+      // note shockwaves
+      for (int i = 0; i < ${NRIP}; i++) {
+        vec4 R = uRip[i];
+        if (R.y > 3.0) continue;
+        float rr = rIn + R.y * 0.55;
+        col += neon(R.z) * exp(-abs(r - rr) * 44.0) * exp(-R.y * 1.9) * R.w * 0.9;
+      }
+
+      // faint polar graticule
+      float grat = exp(-abs(r - 0.55) * 300.0) + exp(-abs(r - 0.75) * 300.0);
+      col += vec3(0.10, 0.25, 0.32) * grat;
+      return col;
+    }
+
+    void main(){
+      vec2 uv = gl_FragCoord.xy / uRes;
+      vec2 ndc = uv * 2.0 - 1.0;
+      ndc.x *= uRes.x / uRes.y;
+
+      vec3 col;
+      if      (uMode == 0) col = sceneGrid(ndc);
+      else if (uMode == 1) col = sceneTunnel(ndc);
+      else                 col = sceneScope(ndc);
+
+      // filmic squash so stacked glows can't blow out to white
+      col = col * 1.15 / (1.0 + col);
+
+      // CRT dressing: scanlines + vignette + faint blue floor
+      col *= 0.92 + 0.08 * sin(gl_FragCoord.y * 1.5);
+      float vr = length(uv - 0.5);
+      col *= 1.0 - vr * vr * 0.9;
+      col += vec3(0.004, 0.010, 0.016);
+      gl_FragColor = vec4(col, 1.0);
+    }`,
+  depthWrite: false, depthTest: false,
+});
+const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), mat);
+quad.frustumCulled = false;
+scene.add(quad);
+
+function resize() {
+  const w = innerWidth, h = innerHeight;
+  renderer.setSize(w, h, false);
+  composer.setSize(w, h);
+}
+addEventListener("resize", resize); resize();
+
+// ---------- onsets ----------
+const noteDisplay = document.getElementById("noteDisplay");
+const noteNameEl = document.getElementById("noteName");
+const noteMetaEl = document.getElementById("noteMeta");
+let noteFadeTimer = null;
+
+function onOnset(ev) {
+  state.pulse = clamp(state.pulse + ev.energy, 0, 1.6);
+  const r = ripples[ripCursor];
+  r.x = midiSpread(ev.midi); r.t0 = state.time; r.hue = pitchHue(ev.midi); r.e = ev.energy;
+  ripCursor = (ripCursor + 1) % NRIP;
+
+  if (state.mode === "mic") Audio.shimmer(ev.midi, ev.energy);
+
+  if (state.showNote) {
+    const { name, octave } = midiToName(ev.midi);
+    noteNameEl.innerHTML = `${name}<sup>${octave}</sup>`;
+    noteNameEl.style.color = `hsl(${pitchHue(ev.midi) * 360}, 90%, 72%)`;
+    noteMetaEl.textContent = `${ev.freq.toFixed(1)} HZ // ${Math.round(ev.energy * 100)} VEL`;
+    noteDisplay.style.opacity = 1;
+    clearTimeout(noteFadeTimer);
+    noteFadeTimer = setTimeout(() => noteDisplay.style.opacity = 0, 2200);
+  }
+}
+
+// ---------- main loop ----------
+let lastT = performance.now();
+function frame(now) {
+  requestAnimationFrame(frame);
+  const dt = Math.min((now - lastT) / 1000, 0.05);
+  lastT = now;
+  state.time += dt;
+  state.pulse *= Math.pow(0.22, dt);
+
+  if (Audio.ctx) {
+    if (state.mode === "mic") {
+      Tracker.feed(Audio.listen(), state.time, onOnset);
+    } else if (state.mode === "demo") {
+      Audio.demoLevel();
+    }
+    Audio.updateSpectrum();
+    for (let k = 0; k < SPEC_BINS; k++) specData[k] = Audio.spec[k] * 255;
+    specTex.needsUpdate = true;
+  }
+
+  for (let i = 0; i < NRIP; i++) {
+    const r = ripples[i];
+    ripUniform[i].set(r.x, state.time - r.t0, r.hue, r.e);
+  }
+
+  uniforms.uTime.value = reducedMotion ? state.time * 0.3 : state.time;
+  uniforms.uLevel.value = state.level;
+  uniforms.uPulse.value = state.pulse;
+  uniforms.uHue.value = state.curHue;
+  uniforms.uHasSig.value = state.curMidi != null ? 1 : 0;
+  uniforms.uMode.value = state.theme;
+  uniforms.uRes.value.set(innerWidth * renderer.getPixelRatio(), innerHeight * renderer.getPixelRatio());
+
+  bloom.strength = 0.45 + state.level * 0.25 + state.pulse * 0.2;
+  composer.render();
+}
+requestAnimationFrame(frame);
+
+// ---------- UI ----------
+const overlay = document.getElementById("overlay");
+const micDot = document.getElementById("micDot");
+const micLabel = document.getElementById("micLabel");
+const hudTheme = document.getElementById("hudTheme");
+const fxSlider = document.getElementById("fxvol");
+const sensSlider = document.getElementById("sens");
+const SCENE_NAMES = ["GRID", "TUNNEL", "SCOPE"];
+
+document.getElementById("btnStart").addEventListener("click", async () => {
+  try {
+    Demo.stop();
+    await Audio.startMic();
+    state.mode = "mic";
+    micDot.className = "live"; micLabel.textContent = "SIG:LIVE";
+    overlay.classList.add("hidden");
+    pokeUI();
+  } catch (err) {
+    micLabel.textContent = "SIG:ERR";
+    alert("Microphone access failed: " + err.message +
+          "\n\nServe over http://localhost or https, and allow the mic permission.");
+  }
+});
+
+document.getElementById("btnDemo").addEventListener("click", async () => {
+  await Audio.init();
+  Audio.stopMic();
+  state.mode = "demo";
+  micDot.className = "demo"; micLabel.textContent = "SIG:PRVW";
+  overlay.classList.add("hidden");
+  Demo.start();
+  pokeUI();
+});
+
+fxSlider.addEventListener("input", () => {
+  if (Audio.fxGain) Audio.fxGain.gain.value = fxSlider.value / 100 * 0.5;
+});
+sensSlider.addEventListener("input", () => { state.sensitivity = sensSlider.value / 100; });
+
+function setTheme(i) {
+  state.theme = i;
+  hudTheme.textContent = "SCN:" + SCENE_NAMES[i];
+  document.querySelectorAll(".themeDot").forEach((d, j) => d.classList.toggle("active", j === i));
+}
+document.querySelectorAll(".themeDot").forEach(d =>
+  d.addEventListener("click", () => setTheme(+d.dataset.theme)));
+
+const btnNote = document.getElementById("btnNote");
+btnNote.addEventListener("click", () => {
+  state.showNote = !state.showNote;
+  btnNote.classList.toggle("on", state.showNote);
+  if (!state.showNote) noteDisplay.style.opacity = 0;
+});
+
+document.getElementById("btnFull").addEventListener("click", toggleFullscreen);
+function toggleFullscreen() {
+  document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
+}
+
+document.getElementById("btnHide").addEventListener("click", () =>
+  document.body.classList.toggle("ui-hidden"));
+
+// auto-hide UI while playing — clean frame for the camera
+let idleTimer = null;
+function pokeUI() {
+  document.body.classList.remove("ui-hidden");
+  clearTimeout(idleTimer);
+  if (state.mode !== "off")
+    idleTimer = setTimeout(() => document.body.classList.add("ui-hidden"), 4000);
+}
+addEventListener("mousemove", pokeUI);
+addEventListener("click", pokeUI);
+
+addEventListener("keydown", (e) => {
+  if (e.key >= "1" && e.key <= "3") setTheme(+e.key - 1);
+  else if (e.key === "f" || e.key === "F") toggleFullscreen();
+  else if (e.key === "h" || e.key === "H") document.body.classList.toggle("ui-hidden");
+  else if (e.key === "n" || e.key === "N") btnNote.click();
+});
+</script>
+</body>
+</html>
